@@ -1361,6 +1361,9 @@ diligence app in `examples/legal`, scored on CUAD; `examples/mediasum` reruns th
   send as a bearer token; errors are `{"error": ...}` with a 400, 401, 404, or 500 status; and a bare `as_of` date
   means midnight UTC. Checked on 2026-11-19 against a CUAD run's store: search in 1.6 seconds, with entities, facts,
   and related entities as expected. Versions and their features are in `CHANGELOG.md`.
+  **Decided** (owner-approved, 2026-12-03; issue #1): reject negative and non-integer `Content-Length` values with
+  HTTP 400 and a JSON `{"error": ...}` body before reading the body. Missing or zero lengths still mean an empty
+  body, and lengths above 20 MB still return HTTP 413.
 - **MCP server (0.1.3).** `factoid mcp` serves the tools `search_facts`, `read_fact`, `list_facts`, `find_entities`,
   `read_entity`, `stats`, and `ingest_text` over stdio, from `src/factoid/mcp_server.py`, sharing `api.py` with
   `factoid serve`. Choices made while building, not decided by Kyle: JSON-RPC written by hand with only the standard
@@ -2144,4 +2147,8 @@ All dates are 2026-11-13 unless noted.
      another connection still reloads every vector (7 s at 150,000), because the file keeps no record of what changed,
      and the lock is held for a whole search. A search with no filter, or a broad one, still scores every vector, and
      BM25 still visits every row that holds a query word.
+155. Decided (owner-approved, 2026-12-03; issue #1): the HTTP API rejects negative and non-integer `Content-Length`
+     values with HTTP 400 and a JSON error before reading the request body. A negative length previously read until
+     EOF, bypassing the 20 MB limit. Missing and zero lengths keep their empty-body behavior, and a length over the
+     limit still returns HTTP 413.
 

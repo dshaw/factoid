@@ -123,7 +123,12 @@ def make_server(app: Any, host: str = "127.0.0.1", port: int = 8765, token: str 
             raise _Error(404, f"no route {method} /{'/'.join(parts)}")
 
         def _json(self) -> dict[str, Any]:
-            length = int(self.headers.get("Content-Length") or 0)
+            try:
+                length = int(self.headers.get("Content-Length") or 0)
+            except ValueError as err:
+                raise _Error(400, "Content-Length must be a non-negative integer") from err
+            if length < 0:
+                raise _Error(400, "Content-Length must be a non-negative integer")
             if length > MAX_BODY:
                 raise _Error(413, "the request body is over 20 MB")
             try:
