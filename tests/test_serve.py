@@ -1,11 +1,14 @@
+import json
 import threading
+from contextlib import closing
+from http.client import HTTPConnection
 
 import httpx
 import pytest
 from test_exports import AMENDMENT, FIRST
 from test_pipeline import build
 
-from factoid.serve import make_server
+from factoid.serve import MAX_BODY, make_server
 
 
 @pytest.fixture
@@ -69,3 +72,49 @@ def test_a_token_guards_every_route(served):
     assert httpx.get(f"{base}/health").status_code == 401
     assert httpx.get(f"{base}/health", headers={"Authorization": "Bearer wrong"}).status_code == 401
     assert httpx.get(f"{base}/health", headers={"Authorization": "Bearer s3cret"}).status_code == 200
+
+
+@pytest.mark.parametrize("path", ["/ingest", "/contradictions/settle"])
+@pytest.mark.parametrize("length", ["-1", "-100", "abc", "1.5"])
+def test_invalid_content_length_is_rejected_before_reading_body(served, path, length):
+    _, base = served()
+    # httpx rejects malformed lengths itself. Send the header without a body and keep the connection open:
+    # a handler that tries to read until EOF will time out instead of replying.
+    with closing(HTTPConnection(base.removeprefix("http://"), timeout=2)) as connection:
+        connection.request("POST", path, headers={"Content-Length": length})
+        response = connection.getresponse()
+        assert response.status == 400
+        assert response.getheader("Content-Type") == "application/json; charset=utf-8"
+        assert json.loads(response.read()) == {"error": "Content-Length must be a non-negative integer"}
+
+
+@pytest.mark.parametrize("path", ["/ingest", "/contradictions/settle"])
+def test_oversized_content_length_is_rejected_before_reading_body(served, path):
+    _, base = served()
+    with closing(HTTPConnection(base.removeprefix("http://"), timeout=2)) as connection:
+        connection.request("POST", path, headers={"Content-Length": str(MAX_BODY + 1)})
+        response = connection.getresponse()
+        assert response.status == 413
+        assert json.loads(response.read()) == {"error": "the request body is over 20 MB"}
+
+
+@pytest.mark.parametrize("length", [None, "0"])
+def test_empty_content_length_keeps_empty_body_behavior(served, length):
+    _, base = served()
+    with closing(HTTPConnection(base.removeprefix("http://"), timeout=2)) as connection:
+        connection.putrequest("POST", "/ingest")
+        if length is not None:
+            connection.putheader("Content-Length", length)
+        connection.endheaders()
+        response = connection.getresponse()
+        assert response.status == 400
+        assert json.loads(response.read()) == {"error": "ingest needs text"}
+
+
+@pytest.mark.parametrize("limit", [1, 2, 3])
+def test_positive_content_length_respects_body_limit(served, monkeypatch, limit):
+    monkeypatch.setattr("factoid.serve.MAX_BODY", limit)
+    _, base = served()
+    response = httpx.post(f"{base}/ingest", content=b"{}")
+    assert response.status_code == (413 if limit < 2 else 400)
+    assert response.json() == {"error": "the request body is over 20 MB" if limit < 2 else "ingest needs text"}
